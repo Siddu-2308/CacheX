@@ -1,0 +1,24 @@
+{
+  "name": "cachex-console",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "test": "playwright test",
+    "test:simulation": "node tests/simulation.mjs",
+    "build:offline": "CACHEX_OFFLINE_CHART=1 vite build"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "recharts": "3.5.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@tailwindcss/vite": "4.3.5",
+    "prettier": "3.10.3",
+    "tailwindcss": "4.3.5",
+    "vite": "7.3.8"
+  }
+}

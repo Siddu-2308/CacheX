@@ -1,0 +1,15 @@
+services:
+  cachex:
+    build: .
+    ports:
+      - "127.0.0.1:6380:6380"
+    volumes:
+      - cachex-data:/data
+    environment:
+      CACHEX_BYTES: ${CACHEX_BYTES:-67108864}
+      CACHEX_POLICY: ${CACHEX_POLICY:-lru}
+      CACHEX_ADMIN_TOKEN: ${CACHEX_ADMIN_TOKEN:-}
+      CACHEX_TIMEOUT: ${CACHEX_TIMEOUT:-15}
+      CACHEX_WORKERS: ${CACHEX_WORKERS:-8}
+volumes:
+  cachex-data:

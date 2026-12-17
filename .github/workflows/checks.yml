@@ -1,0 +1,31 @@
+name: Verify
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        sanitizer: [plain, address-undefined, thread]
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libboost-dev nlohmann-json3-dev
+      - name: Configure and exercise native targets
+        run: |
+          case "${{ matrix.sanitizer }}" in
+            address-undefined) flags="-fsanitize=address,undefined -fno-omit-frame-pointer" ;;
+            thread) flags="-fsanitize=thread -fno-omit-frame-pointer" ;;
+            plain) flags="" ;;
+          esac
+          cmake -S . -B build -DCMAKE_CXX_FLAGS="$flags"
+          cmake --build build --parallel 2
+          ctest --test-dir build --output-on-failure
+          python3 scripts/smoke.py build/cachex-server
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          docker compose up --build -d
+          curl --retry 10 --retry-connrefused -fsS http://127.0.0.1:6380/api/status
+          curl -fsS http://127.0.0.1:6380/ | grep 'Database console'
+          docker compose down -v
