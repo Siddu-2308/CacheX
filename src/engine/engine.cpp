@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cctype>
 #include <climits>
+#include <string_view>
 using namespace cachex;
 std::string Reply::resp() const {
   switch (kind) {
@@ -156,21 +157,44 @@ Reply Engine::run(const Args &a) try {
     long long cursor = c == "SCAN" ? number(key) : 0;
     if (cursor < 0)
       return Reply::err("negative cursor");
-    std::vector<std::string> keys;
-    for (auto &[k, e] : values)
-      if (c == "SCAN" || !fnmatch(key.c_str(), k.c_str(), 0))
-        keys.push_back(k);
-    std::sort(keys.begin(), keys.end());
+    const bool scan = c == "SCAN";
+    if (scan && static_cast<unsigned long long>(cursor) >= values.size())
+      return Reply::list({Reply::str("0"), Reply::list({})});
+
+    // process() holds the engine lock. Borrow key bytes until we build the
+    // owning replies so a short SCAN page doesn't copy every stored key.
+    std::vector<std::string_view> keys;
+    if (scan)
+      keys.reserve(values.size());
+    for (const auto &[k, entry] : values)
+      if (scan || !fnmatch(key.c_str(), k.c_str(), 0))
+        keys.emplace_back(k);
+
+    const size_t start = static_cast<size_t>(cursor);
+    const size_t count = scan ? std::min<size_t>(32, keys.size() - start)
+                              : keys.size();
+    auto first = keys.begin() + start;
+    auto last = first + count;
+    if (scan) {
+      // The cursor is a sorted offset. Partition away earlier keys, then
+      // order only the next page, leaving the remaining suffix unordered.
+      if (start)
+        std::nth_element(keys.begin(), first, keys.end());
+      std::partial_sort(first, last, keys.end());
+    } else {
+      std::sort(first, last);
+    }
     std::vector<Reply> page;
-    for (size_t i = cursor;
-         i < keys.size() && (c == "KEYS" || page.size() < 32); ++i)
-      page.push_back(Reply::str(keys[i]));
-    if (c == "KEYS")
-      return Reply::list(page);
-    size_t next = size_t(cursor) + page.size();
-    return Reply::list(
-        {Reply::str(std::to_string(next < keys.size() ? next : 0)),
-         Reply::list(page)});
+    page.reserve(count);
+    for (auto k = first; k != last; ++k)
+      page.push_back(Reply::str(std::string(*k)));
+    if (!scan)
+      return Reply::list(std::move(page));
+    const size_t next = start + count;
+    std::vector<Reply> result;
+    result.push_back(Reply::str(std::to_string(next < keys.size() ? next : 0)));
+    result.push_back(Reply::list(std::move(page)));
+    return Reply::list(std::move(result));
   }
   if (c == "DEL" || c == "EXISTS" || c == "MGET") {
     long long count = 0;
