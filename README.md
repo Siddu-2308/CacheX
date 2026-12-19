@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/cachex-banner.svg" width="100%" alt="CacheX in-memory database"></p>
 <h1 align="center">CacheX — A High-Performance In-Memory Database</h1>
-<p align="center">Explore how a key moves from a TCP frame to a durable, memory-bounded database.</p>
+<p align="center">Store data in memory, control when keys expire, and recover saved values after a restart.</p>
 <p align="center">
 <img alt="C++20" src="https://img.shields.io/badge/C%2B%2B-20-254963">
 <img alt="Protocol" src="https://img.shields.io/badge/protocol-RESP_subset-225a51">
@@ -8,13 +8,34 @@
 <img alt="Build" src="https://img.shields.io/badge/build-CMake-355269">
 <img alt="License" src="https://img.shields.io/badge/license-MIT-28634e">
 </p>
-<p align="center"><a href="docs/cachex-demo.html">Offline console</a> · <a href="docs/DEMO.md">Demo guide</a> · <a href="#quick-start">Quick start</a> · <a href="docs/ARCHITECTURE.md">Engine internals</a> · <a href="docs/LEARNING_PATH.md">Study guide</a></p>
+<p align="center"><a href="https://siddu-2308.github.io/CacheX/"><strong>Live demo</strong></a> · <a href="docs/DEMO.md">Demo guide</a> · <a href="#quick-start">Quick start</a> · <a href="docs/ARCHITECTURE.md">Engine internals</a> · <a href="docs/LEARNING_PATH.md">Study guide</a></p>
 
-CacheX implements its own C++20 storage engine. A POSIX TCP service, embedded CLI and local HTTP console share its typed command dispatcher. Streams of commands can create typed collection values, renew deadlines, trigger eviction and commit session batches to a synchronized journal.
+**CacheX is a Redis-inspired, in-memory key-value database built from scratch in C++20.** Applications can use it to keep frequently requested data close at hand. For example, a storefront can cache a product name for 60 seconds, serve repeated requests from memory, and fetch a fresh copy from its primary database when the key expires.
 
-The browser demo runs an independent TypeScript simulation with an editable sample dataset. Its metrics are measured in the tab. The native dashboard connects to the C++ server and starts with an empty database.
+The engine stores strings, lists, hashes, sets and sorted sets. When memory runs low, it can evict keys by recency, frequency or insertion order, or reject new writes. The native server uses a write-ahead log and periodic snapshots to recover data after a restart.
+
+## Try it in your browser
+
+Open the [live demo](https://siddu-2308.github.io/CacheX/), select **Command terminal**, and run each line separately.
+
+```text
+SET product:42 "Travel mug"
+EXPIRE product:42 60
+GET product:42
+TTL product:42
+```
+
+`GET` returns `Travel mug`. Run `TTL` again to see the remaining seconds decrease. After the deadline, `GET` returns `null`. To see how CacheX chooses a key to remove when space runs out, open **Algorithm visualizer**, read key A, then select **Insert key**.
+
+The hosted demo uses a TypeScript simulation with editable sample data. Its performance measurements come from your browser. The Docker setup below connects the same dashboard to the native C++ server.
+
+[![CacheX dashboard showing key count, memory usage, cache hit ratio and latency](docs/screenshots/overview.png)](https://siddu-2308.github.io/CacheX/)
+
+[Mobile screenshot](docs/screenshots/mobile.png) · [Demo walkthrough](docs/DEMO.md) · [Offline demo](docs/cachex-demo.html) (open the file locally)
 
 ## Quick start
+
+From the repository root, start the native server and dashboard with Docker Compose.
 
 ```sh
 docker compose up --build
@@ -45,13 +66,9 @@ cd ..
 ./build-native/cachex-server
 ```
 
-### Static demo and screenshots
-
-Open [the standalone demo](docs/cachex-demo.html) in a browser directly from your checkout, or run `npm run dev` in frontend. The Pages workflow deploys the static console and its Playwright screenshots after a successful browser test. Preview the [desktop](docs/screenshots/overview.png) and [mobile](docs/screenshots/mobile.png) screenshots. [Pages deployment target](https://siddu-2308.github.io/CacheX/) · [Demo walkthrough](docs/DEMO.md) · [Screenshot test](frontend/tests/console.spec.js)
-
 ## Features and verification
 
-| Capability | Implementation | Local verification |
+| Capability | Implementation | Verification |
 |---|---|---|
 | Typed values | Strings, lists, field maps, sets, integer-scored sorted sets | Native CTest and browser-store checks |
 | Expiration | Lazy and active heap sweeps, renewal validation, PERSIST | Real-time expiry and superseded-deadline tests |
@@ -60,14 +77,18 @@ Open [the standalone demo](docs/cachex-demo.html) in a browser directly from you
 | Persistence | Synchronized write-ahead AOF, atomic checkpoints, complete-frame replay | Child process exit, snapshot recovery and torn-tail repair |
 | HTTP | Boost.Beast, JSON commands, batches and local/token-gated snapshot | HTTP command, batch and access checks over connected sockets |
 | Console | Overview, explorer, terminal, eviction workbench, workload lab, server management | Production build, simulator checks and Chromium desktop/mobile walkthrough |
-| Packaging | Multi-stage Docker, loopback Compose, GitHub Actions and Pages | Configuration supplied; hosted deployment and container startup unverified locally |
+| Packaging | Multi-stage Docker, loopback Compose, GitHub Actions and Pages | [Compose startup, dashboard operations and persistence across container recreation](https://github.com/Siddu-2308/CacheX/actions/runs/50435713770) · [Pages deployment](https://github.com/Siddu-2308/CacheX/actions/runs/50435713763) |
+
+## Architecture
+
+TCP clients and the native dashboard share a worker pool and a database. The embedded CLI runs its own engine in a separate process.
 
 ```mermaid
 flowchart LR
     A[RESP client] --> P[Bounded worker pool]
     B[Native React console] --> P
     P --> E[C++ engine]
-    C[Embedded CLI] --> E
+    C[Embedded CLI] --> L[Separate in-memory engine]
     E --> T[Typed keyspace and indexes]
     E --> J[Write-ahead journal]
     T --> S[Snapshot]
