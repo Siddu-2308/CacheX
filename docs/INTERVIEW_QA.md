@@ -11,7 +11,7 @@
 7. **Why stage collection writes?** The admission calculation needs the size of the proposed result before it can evict anything. Staging also leaves the old collection intact on validation or budget failure. Copying large collections increases latency and transient memory.
 8. **What happens on INCR overflow?** The string must parse completely as a signed integer. The engine checks the relevant integer boundary before addition. Failure leaves the previous value and its deadline intact.
 9. **How do MSET duplicate destinations behave?** The staging map keeps the final value for each destination. Capacity is checked against these distinct final values. A repeated destination is charged once.
-10. **What consistency does SCAN provide?** It sorts currently visible keys and returns up to 32 from a numeric offset. A stable dictionary yields deterministic pages. Insertion or deletion between calls can shift offsets, causing duplicates or omissions.
+10. **What consistency does SCAN provide?** It selects up to 32 currently visible keys in sorted order from a numeric offset. A stable dictionary yields deterministic pages. Insertion or deletion between calls can shift offsets, causing duplicates or omissions.
 
 ## Eviction and time
 

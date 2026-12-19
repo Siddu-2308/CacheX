@@ -12,7 +12,7 @@ flowchart LR
     W --> H[Beast HTTP adapter]
     H --> E[Engine]
     R --> E
-    CLI[Embedded CLI] --> E
+    CLI[Embedded CLI] --> Local[Separate in-memory engine]
     E --> J[Append and fsync journal]
     E --> D[Dictionary and policy indexes]
     D --> S[Atomic checkpoint rename]
@@ -42,7 +42,7 @@ Let N be resident keys, M collection members, H scheduled deadline records, B to
 | HSET, LPUSH, RPUSH, SADD, ZADD | Copy the collection, modify, weigh and commit | O(M+B) copying and weighing; ordered insertion adds O(log M) per member. Peak transient copy uses O(M+B) space. |
 | ZRANGE | Ordered (score,member) tree and member-to-score map | O(M+B) worst-case scan. Updating a score removes the old pair. |
 | EXPIRE | Min-heap of (deadline,key) | O(log H) scheduling. Each due record costs O(log H); rebuild when stale entries exceed a threshold. |
-| KEYS / SCAN | Sorted temporary key vector | O(N log N+B) time and O(N+B) space per call. SCAN limits reply size to 32 keys. |
+| KEYS / SCAN | Temporary key views | KEYS filters then sorts matches in O(N log N) comparisons at worst. SCAN partitions and partially sorts a page in O(N) average comparisons for 32 keys. Each uses O(N) views plus reply bytes. |
 | Snapshot | Full serialization under exclusive lock | O(dataset bytes) time and transient storage, plus sync latency. |
 | EXEC | Session queue, engine lock | Sum of member costs; one journal sync per batch. |
 

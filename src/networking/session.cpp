@@ -11,6 +11,8 @@ FileDescriptor::~FileDescriptor() {
     close(fd);
 }
 namespace {
+// A read may contain part of a request or several pipelined requests.
+// Only consume complete fields and leave later bytes in the buffer.
 class Reader {
   int fd;
   std::string buffer;
@@ -31,18 +33,19 @@ public:
         throw std::invalid_argument("line too long");
       fill();
     }
-    auto s = buffer.substr(0, end);
+    auto bytes = buffer.substr(0, end);
     buffer.erase(0, end + 2);
-    return s;
+    return bytes;
   }
-  std::string bulk(size_t len) {
-    while (buffer.size() < len + 2)
+  std::string bulk(size_t length) {
+    // Bulk payloads can contain CRLF, so trust the checked byte length.
+    while (buffer.size() < length + 2)
       fill();
-    if (buffer.compare(len, 2, "\r\n"))
+    if (buffer.compare(length, 2, "\r\n"))
       throw std::invalid_argument("invalid bulk terminator");
-    auto s = buffer.substr(0, len);
-    buffer.erase(0, len + 2);
-    return s;
+    auto bytes = buffer.substr(0, length);
+    buffer.erase(0, length + 2);
+    return bytes;
   }
   Args command(std::string header) {
     if (!header.starts_with('*'))
@@ -56,19 +59,22 @@ public:
       auto size = line();
       if (!size.starts_with('$'))
         throw std::invalid_argument("expected bulk string");
-      auto len = number(size.substr(1));
-      if (len < 0 || len > 1048576 || (total += len) > 1048576)
+      auto length = number(size.substr(1));
+      if (length < 0 || length > 1048576)
         throw std::invalid_argument("request too large");
-      args.push_back(bulk(len));
+      total += length;
+      if (total > 1048576)
+        throw std::invalid_argument("request too large");
+      args.push_back(bulk(length));
     }
     return args;
   }
 };
 } // namespace
-void cachex::writeResponse(int fd, const std::string &s) {
+void cachex::writeResponse(int fd, const std::string &bytes) {
   size_t pos = 0;
-  while (pos < s.size()) {
-    auto n = write(fd, s.data() + pos, s.size() - pos);
+  while (pos < bytes.size()) {
+    auto n = write(fd, bytes.data() + pos, bytes.size() - pos);
     if (n <= 0)
       throw std::runtime_error("send failed");
     pos += n;
@@ -89,9 +95,9 @@ void cachex::serve(int socket, Engine &engine) {
     }
     Reader in(socket, first);
     for (;;) {
-      auto a = in.command(in.line());
-      auto r = session.execute(std::move(a));
-      writeResponse(socket, r.resp());
+      auto args = in.command(in.line());
+      auto reply = session.execute(std::move(args));
+      writeResponse(socket, reply.resp());
     }
   } catch (const std::invalid_argument &e) {
     try {

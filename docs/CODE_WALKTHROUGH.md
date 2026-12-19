@@ -1,5 +1,7 @@
 # Code walkthrough
 
+Start with the [beginner guide](BEGINNER_GUIDE.md) for a runnable example, function map and dry runs.
+
 Start with the unit test and follow one command through the table below. The desktop console, HTTP adapter and RESP client ultimately share the same native command path.
 
 | File | Responsibility and reading exercise |
@@ -12,7 +14,7 @@ Start with the unit test and follow one command through the table below. The des
 | src/networking/main.cpp | Follow socket → bind → listen → poll → accept. Examine the predicate around the condition variable and how pending and active descriptors are handled at shutdown. |
 | src/networking/session.cpp | Reader::line locates CRLF; bulk consumes exactly the declared byte count. serve loops over pipelined requests and distinguishes HTTP by its initial byte. |
 | src/api/http.cpp | Beast limits request bodies. jsonReply recursively maps result kinds. Static assets share the listener; browser commands require a custom header. |
-| src/persistence/journal.cpp | put and Decoder implement little-endian framing. journal syncs one frame. checkpoint writes a temporary image. restore rebuilds the indexes and replays complete frames. |
+| src/persistence/journal.cpp | writeNumber, writeString and Decoder implement little-endian framing. journal syncs one frame. checkpoint writes a temporary image. restore rebuilds the indexes and replays complete frames. |
 | frontend/src/store.ts | Store provides typed browser values and an admission simulation. seeded creates the demo dataset. Compare browser accounting and integer validation with C++. |
 | frontend/src/client.ts | Selects browser or HTTP transport, requests status and collects command history. terminalCommand manages stateless HTTP batching. |
 | frontend/src/main.tsx | Hash navigation works on Pages without server rewrites. The overview samples status latency and computes a throughput delta. |

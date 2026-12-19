@@ -28,19 +28,19 @@ const descriptions = [
   'Inspect the running instance and its persistence settings.',
 ];
 const slug = (p: string) => p.toLowerCase().replaceAll(' ', '-');
+const current = () =>
+  Math.max(
+    0,
+    pages.findIndex((p) => '#' + slug(p) === location.hash),
+  );
 function App() {
-  const current = () =>
-    Math.max(
-      0,
-      pages.findIndex((p) => '#' + slug(p) === location.hash),
-    );
-  const [page, P] = useState(current),
-    [info, S] = useState<any[]>([0, 0, 0, '—', 0, 0, 0, 0]),
-    [samples, A] = useState<number[]>([]),
-    [rate, T] = useState(0),
-    [err, E] = useState('');
+  const [page, setPage] = useState(current),
+    [info, setInfo] = useState<any[]>([0, 0, 0, '—', 0, 0, 0, 0]),
+    [samples, setSamples] = useState<number[]>([]),
+    [rate, setRate] = useState(0),
+    [err, setErr] = useState('');
   useEffect(() => {
-    let handler = () => P(current());
+    let handler = () => setPage(current());
     addEventListener('hashchange', handler);
     return () => removeEventListener('hashchange', handler);
   }, []);
@@ -51,16 +51,18 @@ function App() {
     async function poll() {
       try {
         const start = performance.now(),
-          i = await status();
+          latest = await status();
         if (!alive) return;
-        S(i);
-        A((old) => [...old.slice(-39), performance.now() - start]);
-        T(last ? Math.max(0, ((i[6] - last) * 1000) / (start - stamp)) : 0);
-        last = i[6];
+        setInfo(latest);
+        setSamples((old) => [...old.slice(-39), performance.now() - start]);
+        setRate(
+          last ? Math.max(0, ((latest[6] - last) * 1000) / (start - stamp)) : 0,
+        );
+        last = latest[6];
         stamp = start;
-        E('');
+        setErr('');
       } catch (e) {
-        if (alive) E(String(e));
+        if (alive) setErr(String(e));
       }
     }
     poll();
@@ -70,19 +72,20 @@ function App() {
       clearInterval(id);
     };
   }, []);
+  // INFO has the same field order in both engines.
+  const [keyCount, usedBytes, limitBytes, policy, hits, misses, , uptime] =
+    info;
   const cards = [
-    ['Stored keys', fmt(info[0]), 'Across all data types'],
+    ['Stored keys', fmt(keyCount), 'Across all data types'],
     [
       'Memory usage',
-      fmt(info[1] / 1024) + ' KiB',
-      'of ' + fmt(info[2] / 1024) + ' KiB allocated',
+      fmt(usedBytes / 1024) + ' KiB',
+      'of ' + fmt(limitBytes / 1024) + ' KiB allocated',
     ],
     [
       'Cache hit ratio',
-      info[4] + info[5]
-        ? fmt((100 * info[4]) / (info[4] + info[5])) + '%'
-        : '—',
-      info[4] + ' hits / ' + info[5] + ' misses',
+      hits + misses ? fmt((100 * hits) / (hits + misses)) + '%' : '—',
+      hits + ' hits / ' + misses + ' misses',
     ],
     ['Throughput', fmt(rate), 'operations / second'],
   ];
@@ -162,9 +165,9 @@ function App() {
                 <dl>
                   {[
                     ['Engine', demo ? 'Simulator' : 'Native C++'],
-                    ['Policy', String(info[3]).toUpperCase()],
+                    ['Policy', String(policy).toUpperCase()],
                     ['Clients', clientCount],
-                    ['Uptime', info[7] + ' s'],
+                    ['Uptime', uptime + ' s'],
                   ].map(([k, v]) => (
                     <React.Fragment key={k}>
                       <dt>{k}</dt>

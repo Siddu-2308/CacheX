@@ -8,6 +8,7 @@ class CommandSession {
   std::vector<Args> queue;
   size_t queuedBytes = 0;
   bool transaction = false;
+  void resetTransaction();
 
 public:
   explicit CommandSession(Engine &database) : engine(database) {}

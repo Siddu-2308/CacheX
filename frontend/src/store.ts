@@ -39,6 +39,7 @@ export class Store {
   limit = 65536;
   queue: string[][] | null = null;
   lastEvicted: string[] = [];
+  // Small browser datasets use a linear sweep. The native engine uses a heap.
   sweep() {
     for (const [k, e] of this.rows)
       if (e.expires && e.expires <= Date.now()) this.rows.delete(k);
@@ -49,13 +50,9 @@ export class Store {
   used() {
     return [...this.rows].reduce((sum, [k, e]) => sum + this.size(k, e), 0);
   }
-  write(entries: Map<string, Entry>) {
-    let size = this.used();
-    for (const [k, e] of entries) {
-      size += this.size(k, e);
-      if (this.rows.has(k)) size -= this.size(k, this.rows.get(k)!);
-    }
-    let victims = [...this.rows].filter(([k]) => !entries.has(k));
+  private evictionCandidates(entries: Map<string, Entry>) {
+    // Map iteration already gives FIFO order. LFU ties go to the oldest touch.
+    const victims = [...this.rows].filter(([k]) => !entries.has(k));
     if (this.policy === 'lru')
       victims.sort((a, b) => a[1].touched - b[1].touched);
     if (this.policy === 'lfu')
@@ -63,6 +60,19 @@ export class Store {
         (a, b) =>
           a[1].frequency - b[1].frequency || a[1].touched - b[1].touched,
       );
+    return victims;
+  }
+  write(entries: Map<string, Entry>) {
+    let size = this.used();
+    for (const [k, e] of entries) {
+      size += this.size(k, e);
+      if (this.rows.has(k)) size -= this.size(k, this.rows.get(k)!);
+    }
+    // Decide whether the entire update fits before removing a single key.
+    const victims =
+      size > this.limit && this.policy !== 'noeviction'
+        ? this.evictionCandidates(entries)
+        : [];
     const remove: string[] = [];
     for (const [k, e] of victims) {
       if (size <= this.limit || this.policy === 'noeviction') break;
@@ -74,40 +84,62 @@ export class Store {
     remove.forEach((k) => this.rows.delete(k));
     entries.forEach((e, k) => this.rows.set(k, e));
   }
-  execute(a: string[]): any {
+  private transaction(verb: string) {
+    if (verb === 'MULTI') {
+      if (this.queue) throw Error('Transaction already open');
+      this.queue = [];
+      return 'OK';
+    }
+    if (!this.queue) throw Error('MULTI required');
+    const batch = this.queue;
+    this.queue = null;
+    return verb === 'DISCARD'
+      ? 'OK'
+      : batch.map((x) => {
+          try {
+            return this.execute(x);
+          } catch (err) {
+            return { error: String(err) };
+          }
+        });
+  }
+  private scan(cursor: string) {
+    const offset = integer(cursor);
+    if (offset < 0) throw Error('Negative cursor');
+    const keys = [...this.rows.keys()].sort();
+    const end = offset + 32;
+    return [String(end < keys.length ? end : 0), keys.slice(offset, end)];
+  }
+
+  private matchKeys(pattern: string) {
+    // Only * and ? are wildcards. Escape every other character as a literal.
+    const pieces = Array.from(pattern, (character) => {
+      if (character === '*') return '.*';
+      if (character === '?') return '.';
+      return '\\u{' + character.codePointAt(0)!.toString(16) + '}';
+    });
+    const matcher = new RegExp('^' + pieces.join('') + '$', 'u');
+    return [...this.rows.keys()].filter((key) => matcher.test(key)).sort();
+  }
+
+  execute(input: string[]): any {
     this.sweep();
-    const [raw, k, ...args] = a,
-      c = raw?.toUpperCase(),
-      e = this.rows.get(k);
+    const [raw, key, ...args] = input,
+      verb = raw?.toUpperCase(),
+      entryData = this.rows.get(key);
     const valid = (ok: boolean) => {
-      if (!ok) throw Error('Wrong argument count for ' + c);
+      if (!ok) throw Error('Wrong argument count for ' + verb);
     };
-    if (['MULTI', 'EXEC', 'DISCARD'].includes(c)) {
-      valid(a.length === 1);
-      if (c === 'MULTI') {
-        if (this.queue) throw Error('Transaction already open');
-        this.queue = [];
-        return 'OK';
-      }
-      if (!this.queue) throw Error('MULTI required');
-      const q = this.queue;
-      this.queue = null;
-      return c === 'DISCARD'
-        ? 'OK'
-        : q.map((x) => {
-            try {
-              return this.execute(x);
-            } catch (err) {
-              return { error: String(err) };
-            }
-          });
+    if (['MULTI', 'EXEC', 'DISCARD'].includes(verb)) {
+      valid(input.length === 1);
+      return this.transaction(verb);
     }
     if (this.queue) {
-      this.queue.push(a);
+      this.queue.push(input);
       return 'QUEUED';
     }
-    if (c === 'INFO') {
-      valid(a.length === 1);
+    if (verb === 'INFO') {
+      valid(input.length === 1);
       return [
         this.rows.size,
         this.used(),
@@ -120,20 +152,20 @@ export class Store {
       ];
     }
     this.ops++;
-    if (c === 'PING') {
-      valid(a.length === 1);
+    if (verb === 'PING') {
+      valid(input.length === 1);
       return 'PONG';
     }
-    valid(a.length >= 2);
+    valid(input.length >= 2);
     const read = (type: Kind) => {
-      if (e && e.type !== type) throw Error('Wrong value type');
-      if (e) {
-        e.frequency++;
-        e.touched = ++this.tick;
+      if (entryData && entryData.type !== type) throw Error('Wrong value type');
+      if (entryData) {
+        entryData.frequency++;
+        entryData.touched = ++this.tick;
       }
-      return e?.value;
+      return entryData?.value;
     };
-    const entry = (type: Kind, value: any, old = e) => ({
+    const entry = (type: Kind, value: any, old = entryData) => ({
       type,
       value,
       expires: old?.expires || 0,
@@ -141,19 +173,19 @@ export class Store {
       touched: ++this.tick,
     });
     const put = (type: Kind, value: any) =>
-      this.write(new Map([[k, entry(type, value)]]));
-    switch (c) {
+      this.write(new Map([[key, entry(type, value)]]));
+    switch (verb) {
       case 'SET':
       case 'MSET': {
         valid(
-          a.length >= 3 &&
-            a.length % 2 === 1 &&
-            (c === 'MSET' || a.length === 3),
+          input.length >= 3 &&
+            input.length % 2 === 1 &&
+            (verb === 'MSET' || input.length === 3),
         );
         let updates = new Map();
-        for (let i = 1; i < a.length; i += 2)
-          updates.set(a[i], {
-            ...entry('string', a[i + 1], this.rows.get(a[i])),
+        for (let i = 1; i < input.length; i += 2)
+          updates.set(input[i], {
+            ...entry('string', input[i + 1], this.rows.get(input[i])),
             expires: 0,
           });
         this.write(updates);
@@ -161,10 +193,10 @@ export class Store {
       }
       case 'GET':
         valid(!args.length);
-        e ? this.hits++ : this.misses++;
+        entryData ? this.hits++ : this.misses++;
         return read('string') ?? null;
       case 'MGET':
-        return a.slice(1).map((key) => {
+        return input.slice(1).map((key) => {
           const v = this.rows.get(key);
           if (v) {
             v.frequency++;
@@ -173,72 +205,52 @@ export class Store {
           return v?.type === 'string' ? v.value : null;
         });
       case 'DEL':
-        return a.slice(1).filter((key) => this.rows.delete(key)).length;
+        return input.slice(1).filter((key) => this.rows.delete(key)).length;
       case 'EXISTS':
-        return a.slice(1).filter((key) => this.rows.has(key)).length;
+        return input.slice(1).filter((key) => this.rows.has(key)).length;
       case 'TYPE':
         valid(!args.length);
-        return e?.type || 'none';
+        return entryData?.type || 'none';
       case 'TTL':
         valid(!args.length);
-        return !e
+        return !entryData
           ? -2
-          : e.expires
-            ? Math.ceil((e.expires - Date.now()) / 1000)
+          : entryData.expires
+            ? Math.ceil((entryData.expires - Date.now()) / 1000)
             : -1;
       case 'PERSIST':
         valid(!args.length);
-        if (!e?.expires) return 0;
-        e.expires = 0;
+        if (!entryData?.expires) return 0;
+        entryData.expires = 0;
         return 1;
       case 'EXPIRE': {
         valid(args.length === 1);
         let n = integer(args[0]);
-        if (!e) return 0;
-        if (n <= 0) this.rows.delete(k);
-        else e.expires = Date.now() + n * 1000;
+        if (!entryData) return 0;
+        if (n <= 0) this.rows.delete(key);
+        else entryData.expires = Date.now() + n * 1000;
         return 1;
       }
       case 'INCR':
       case 'DECR': {
         valid(!args.length);
-        let n = integer(read('string') ?? '0') + (c === 'INCR' ? 1 : -1);
+        let n = integer(read('string') ?? '0') + (verb === 'INCR' ? 1 : -1);
         integer(String(n));
         put('string', String(n));
         return n;
       }
-      case 'SCAN': {
+      case 'SCAN':
         valid(!args.length);
-        let i = integer(k);
-        if (i < 0) throw Error('Negative cursor');
-        let keys = [...this.rows.keys()].sort();
-        return [
-          String(i + 32 < keys.length ? i + 32 : 0),
-          keys.slice(i, i + 32),
-        ];
-      }
-      case 'KEYS': {
+        return this.scan(key);
+      case 'KEYS':
         valid(!args.length);
-        const re = new RegExp(
-          '^' +
-            Array.from(k, (ch) =>
-              ch === '*'
-                ? '.*'
-                : ch === '?'
-                  ? '.'
-                  : '\\u{' + ch.codePointAt(0)!.toString(16) + '}',
-            ).join('') +
-            '$',
-          'u',
-        );
-        return [...this.rows.keys()].filter((x) => re.test(x)).sort();
-      }
+        return this.matchKeys(key);
       case 'LPUSH':
       case 'RPUSH': {
         valid(!!args.length);
         let list = read('list') || [];
         let v =
-          c === 'LPUSH' ? [...args.reverse(), ...list] : [...list, ...args];
+          verb === 'LPUSH' ? [...args.reverse(), ...list] : [...list, ...args];
         put('list', v);
         return v.length;
       }
@@ -246,11 +258,13 @@ export class Store {
       case 'ZRANGE': {
         valid(args.length === 2);
         let list =
-          c === 'LRANGE'
+          verb === 'LRANGE'
             ? read('list') || []
             : Object.entries(read('zset') || {})
                 .sort(
-                  ([a, x], [b, y]) => Number(x) - Number(y) || (a < b ? -1 : 1),
+                  ([left, leftScore], [right, rightScore]) =>
+                    Number(leftScore) - Number(rightScore) ||
+                    (left < right ? -1 : 1),
                 )
                 .map((x) => x[0]);
         let end = integer(args[1]);
@@ -259,10 +273,10 @@ export class Store {
       case 'HSET':
       case 'ZADD': {
         valid(args.length === 2);
-        let type: Kind = c === 'HSET' ? 'hash' : 'zset',
+        let type: Kind = verb === 'HSET' ? 'hash' : 'zset',
           v = read(type) || {},
-          field = c === 'HSET' ? args[0] : args[1],
-          value = c === 'HSET' ? args[1] : integer(args[0]);
+          field = verb === 'HSET' ? args[0] : args[1],
+          value = verb === 'HSET' ? args[1] : integer(args[0]);
         put(type, { ...v, [field]: value });
         return Number(!Object.hasOwn(v, field));
       }
@@ -285,13 +299,13 @@ export class Store {
         valid(!args.length);
         return read('set') || [];
       default:
-        throw Error('Unknown command ' + c);
+        throw Error('Unknown command ' + verb);
     }
   }
 }
 export function seeded() {
   const s = new Store();
-  for (const [k, v] of Object.entries({
+  for (const [key, v] of Object.entries({
     'app:region': 'ap-south-1',
     'metrics:requests': '128',
     'config:release': 'v1.0',
@@ -300,14 +314,14 @@ export function seeded() {
     'user:ada': 'Ada Lovelace',
     'job:sync': 'complete',
   }))
-    s.execute(['SET', k, v]);
-  for (const a of [
+    s.execute(['SET', key, v]);
+  for (const input of [
     ['HSET', 'service:api', 'region', 'Mumbai'],
     ['RPUSH', 'queue:ingest', 'events', 'sessions', 'metrics'],
     ['SADD', 'tags:runtime', 'edge', 'worker'],
     ['ZADD', 'rank:workers', '92', 'worker-01'],
     ['EXPIRE', 'session:atlas', '300'],
   ])
-    s.execute(a);
+    s.execute(input);
   return s;
 }

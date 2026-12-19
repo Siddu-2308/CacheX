@@ -5,15 +5,15 @@ import { command, demo } from './client';
 import { fmt, latency } from './format';
 import Panel from './Panel';
 export default function Lab() {
-  const [count, N] = useState(500),
-    [clients, C] = useState(4),
-    [ratio, R] = useState(80),
-    [policy, P] = useState('lru'),
-    [runs, S] = useState<any[]>([]),
-    [busy, B] = useState(false),
-    [err, E] = useState('');
+  const [count, setCount] = useState(500),
+    [clients, setClients] = useState(4),
+    [ratio, setRatio] = useState(80),
+    [policy, setPolicy] = useState('lru'),
+    [runs, setRuns] = useState<any[]>([]),
+    [busy, setBusy] = useState(false),
+    [err, setErr] = useState('');
   async function run() {
-    B(true);
+    setBusy(true);
     try {
       const lab = new Store();
       lab.limit = 2600;
@@ -23,25 +23,25 @@ export default function Lab() {
         hits = 0,
         miss = 0;
       const start = performance.now();
-      await Promise.all(
-        Array.from({ length: clients }, async () => {
-          while (index < count) {
-            let i = index++,
-              k = 'bench:' + ((i * 37) % 61),
-              read = (i * 13) % 100 < ratio,
-              t = performance.now(),
-              a = read ? ['GET', k] : ['SET', k, String(i)];
-            const out = demo
-              ? await Promise.resolve(lab.execute(a))
-              : await command(a);
-            samples.push(performance.now() - t);
-            if (read) out === null ? miss++ : hits++;
-          }
-        }),
-      );
+      // Claim a unique operation before awaiting I/O. Clients share one JS event loop.
+      async function runClient() {
+        while (index < count) {
+          const operation = index++,
+            key = 'bench:' + ((operation * 37) % 61),
+            read = (operation * 13) % 100 < ratio,
+            startedAt = performance.now(),
+            args = read ? ['GET', key] : ['SET', key, String(operation)];
+          const out = demo
+            ? await Promise.resolve(lab.execute(args))
+            : await command(args);
+          samples.push(performance.now() - startedAt);
+          if (read) out === null ? miss++ : hits++;
+        }
+      }
+      await Promise.all(Array.from({ length: clients }, runClient));
       const rate = (count * 1000) / (performance.now() - start);
       samples.sort((a, b) => a - b);
-      S((old) => [
+      setRuns((old) => [
         [
           demo ? policy : 'native',
           Math.round(rate),
@@ -53,9 +53,9 @@ export default function Lab() {
         ...old,
       ]);
     } catch (e) {
-      E(String(e));
+      setErr(String(e));
     } finally {
-      B(false);
+      setBusy(false);
     }
   }
   return (
@@ -70,9 +70,9 @@ export default function Lab() {
       </p>
       <div className="toolbar">
         {[
-          ['Operations', count, N, 10000],
-          ['Clients', clients, C, 16],
-          ['Read %', ratio, R, 100],
+          ['Operations', count, setCount, 10000],
+          ['Clients', clients, setClients, 16],
+          ['Read %', ratio, setRatio, 100],
         ].map(([k, v, set, max]: any) => (
           <label key={k}>
             {k}
@@ -95,7 +95,7 @@ export default function Lab() {
         {demo && (
           <label>
             Policy
-            <select value={policy} onChange={(e) => P(e.target.value)}>
+            <select value={policy} onChange={(e) => setPolicy(e.target.value)}>
               {['lru', 'lfu', 'fifo'].map((x) => (
                 <option key={x}>{x}</option>
               ))}

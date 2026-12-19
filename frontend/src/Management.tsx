@@ -4,7 +4,7 @@ import { demo, command, logs, clientCount, store } from './client';
 import { fmt } from './format';
 import Panel from './Panel';
 export default function Management({ info }: any) {
-  const [msg, M] = useState('');
+  const [msg, setMsg] = useState('');
   return (
     <>
       <Panel title="Instance configuration">
@@ -43,9 +43,9 @@ export default function Management({ info }: any) {
                   JSON.stringify([...store.rows]),
                 );
               else await command(['SNAPSHOT']);
-              M('Snapshot saved');
+              setMsg('Snapshot saved');
             } catch (e) {
-              M(String(e));
+              setMsg(String(e));
             }
           }}
         >
@@ -59,14 +59,15 @@ export default function Management({ info }: any) {
                   const data = localStorage.getItem('cachex-checkpoint');
                   if (!data) throw Error('No checkpoint saved');
                   store.rows = new Map(JSON.parse(data));
+                  // Future touches must sort after every restored access.
                   store.tick = Math.max(
                     store.tick,
                     ...[...store.rows.values()].map((e) => e.touched),
                   );
                   store.sweep();
-                  M('Restored');
+                  setMsg('Restored');
                 } catch (e) {
-                  M(String(e));
+                  setMsg(String(e));
                 }
             }}
           >

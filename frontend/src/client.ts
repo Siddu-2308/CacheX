@@ -6,24 +6,30 @@ export const demo = !(
 export const store = seeded();
 export const logs: string[] = [];
 export let clientCount = 1;
-export async function command(a: string[]) {
+// Both endpoints use the same JSON envelope. Only single commands can
+// request a snapshot, so batches never need the optional admin token.
+async function post(path: string, payload: string[] | string[][]) {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-CacheX': 'console',
+  };
+  if (path === '/api/command' && sessionStorage.adminToken)
+    headers['X-Admin-Token'] = sessionStorage.adminToken;
+  const response = await fetch(path, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  const result = await response.json();
+  if (result?.error) throw Error(result.error);
+  return result;
+}
+
+export async function command(args: string[]) {
   const response = demo
-    ? store.execute(a)
-    : await (
-        await fetch('/api/command', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-CacheX': 'console',
-            ...(sessionStorage.adminToken
-              ? { 'X-Admin-Token': sessionStorage.adminToken }
-              : {}),
-          },
-          body: JSON.stringify(a),
-        })
-      ).json();
-  if (response?.error) throw Error(response.error);
-  logs.unshift(new Date().toLocaleTimeString() + '   ' + a[0].toUpperCase());
+    ? store.execute(args)
+    : await post('/api/command', args);
+  logs.unshift(new Date().toLocaleTimeString() + '   ' + args[0].toUpperCase());
   logs.splice(100);
   return response;
 }
@@ -31,27 +37,28 @@ export async function status() {
   if (demo) {
     return store.execute(['INFO']);
   }
-  const r = await (await fetch('/api/status')).json();
-  clientCount = r.clients;
-  logs.splice(0, logs.length, ...r.logs);
-  return r.info;
+  const snapshot = await (await fetch('/api/status')).json();
+  clientCount = snapshot.clients;
+  logs.splice(0, logs.length, ...snapshot.logs);
+  return snapshot.info;
 }
 
+// HTTP requests have no persistent session. Keep MULTI local until EXEC.
 let pending: string[][] | null = null;
-export async function terminalCommand(a: string[]) {
-  const c = a[0]?.toUpperCase();
-  if (['MULTI', 'EXEC', 'DISCARD'].includes(c) && a.length !== 1)
+export async function terminalCommand(args: string[]) {
+  const verb = args[0]?.toUpperCase();
+  if (['MULTI', 'EXEC', 'DISCARD'].includes(verb) && args.length !== 1)
     throw Error('Unexpected arguments');
-  if (c === 'MULTI') {
+  if (verb === 'MULTI') {
     if (pending) throw Error('Transaction already open');
     pending = [];
     return 'OK';
   }
-  if (c === 'EXEC' || c === 'DISCARD') {
+  if (verb === 'EXEC' || verb === 'DISCARD') {
     if (!pending) throw Error('MULTI required');
     const batch = pending;
     pending = null;
-    if (c === 'DISCARD') return 'OK';
+    if (verb === 'DISCARD') return 'OK';
     if (demo)
       return batch.map((args) => {
         try {
@@ -60,20 +67,12 @@ export async function terminalCommand(a: string[]) {
           return { error: String(e) };
         }
       });
-    const result = await (
-      await fetch('/api/batch', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CacheX': 'console' },
-        body: JSON.stringify(batch),
-      })
-    ).json();
-    if (result?.error) throw Error(result.error);
-    return result;
+    return post('/api/batch', batch);
   }
   if (pending) {
     if (pending.length >= 1024) throw Error('Batch too large');
-    pending.push(a);
+    pending.push(args);
     return 'QUEUED';
   }
-  return command(a);
+  return command(args);
 }
