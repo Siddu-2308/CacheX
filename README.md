@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/cachex-banner.svg" width="100%" alt="CacheX in-memory database"></p>
+<p align="center"><img src="docs/cachex-violet-banner.svg" width="100%" alt="CacheX in-memory database"></p>
 <h1 align="center">CacheX — A High-Performance In-Memory Database</h1>
 <p align="center">Store data in memory, control when keys expire, and recover saved values after a restart.</p>
 <p align="center">
