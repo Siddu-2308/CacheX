@@ -63,7 +63,28 @@ static void checkMultiKeyCommands() {
   CHECK(db.execute({"DEL", "A", "A"}).value == "1");
 }
 
+static void checkEstimatedBytes() {
+  cachex::Engine db;
+  auto usedBytes = [&] { return db.execute({"INFO"}).items.at(1).value; };
+  db.execute({"SET", "k", "abc"});
+  CHECK(usedBytes() == "100"); // 96 fixed + one key byte + three value bytes.
+  db.execute({"DEL", "k"});
+  db.execute({"HSET", "k", "ab", "xyz"});
+  CHECK(usedBytes() == "150");
+  db.execute({"DEL", "k"});
+  db.execute({"ZADD", "k", "2", "abc"});
+  CHECK(usedBytes() == "199"); // Both sorted-set indexes store "abc".
+  db.execute({"DEL", "k"});
+  for (const auto *command : {"RPUSH", "SADD"}) {
+    db.execute({command, "k", "abc", "de"});
+    CHECK(usedBytes() == "166");
+    db.execute({"DEL", "k"});
+    CHECK(usedBytes() == "0");
+  }
+}
+
 int main() {
+  checkEstimatedBytes();
   checkRangeBoundaries();
   checkMultiKeyCommands();
   checkScanPages();

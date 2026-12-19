@@ -121,26 +121,27 @@ void Engine::recordActivity(const Args &args) {
     log.pop_front();
 }
 
-// Estimate resident bytes. std::visit selects the active variant type and
-// if constexpr compiles only the matching branch for that type.
-static size_t weight(const std::string &key, const Value &v) {
+// Charge the same fixed allowances on admission and recovery. These are
+// estimates of resident storage, independent of the platform's allocator.
+static size_t estimatedEntryBytes(const std::string &key, const Value &value) {
   size_t bytes = 96 + key.size();
-  std::visit(
-      [&](const auto &data) {
-        using T = std::decay_t<decltype(data)>;
-        if constexpr (std::is_same_v<T, std::string>)
-          bytes += data.size();
-        else if constexpr (std::is_same_v<T, Hash>)
-          for (auto &[k, s] : data)
-            bytes += 48 + k.size() + s.size();
-        else if constexpr (std::is_same_v<T, Ranked>)
-          for (auto &[k, n] : data.scores)
-            bytes += 96 + 2 * k.size();
-        else
-          for (auto &s : data)
-            bytes += 32 + s.size();
-      },
-      v);
+  // get_if returns a pointer only when this variant holds the requested type.
+  if (const auto *text = std::get_if<std::string>(&value)) {
+    bytes += text->size();
+  } else if (const auto *fields = std::get_if<Hash>(&value)) {
+    for (const auto &[field, contents] : *fields)
+      bytes += 48 + field.size() + contents.size();
+  } else if (const auto *ranked = std::get_if<Ranked>(&value)) {
+    // Both the score lookup and the ordered index store the member name.
+    for (const auto &[member, score] : ranked->scores)
+      bytes += 96 + 2 * member.size();
+  } else if (const auto *list = std::get_if<List>(&value)) {
+    for (const auto &item : *list)
+      bytes += 32 + item.size();
+  } else {
+    for (const auto &member : std::get<Set>(value))
+      bytes += 32 + member.size();
+  }
   return bytes;
 }
 Reply Engine::listKeys(bool scan, const std::string &argument) const {
@@ -451,7 +452,7 @@ Reply Engine::commit(Writes &writes, bool clearDeadline, Reply result) {
   // key.
   size_t requiredBytes = 0, replacedBytes = 0;
   for (auto &[key, value] : writes) {
-    requiredBytes += weight(key, value);
+    requiredBytes += estimatedEntryBytes(key, value);
     auto current = values.find(key);
     if (current != values.end())
       replacedBytes += current->second.bytes;
@@ -463,7 +464,7 @@ Reply Engine::commit(Writes &writes, bool clearDeadline, Reply result) {
     remove(chooseVictim(writes));
   }
   for (auto &[key, value] : writes) {
-    auto bytes = weight(key, value);
+    auto bytes = estimatedEntryBytes(key, value);
     auto existing = values.find(key);
     if (existing == values.end()) {
       recent.push_front(key);

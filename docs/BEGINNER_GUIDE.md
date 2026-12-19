@@ -99,7 +99,7 @@ An unordered map hashes a key to a bucket and checks equality. Lookup is expecte
 | GET A | A B | B A | A=2, B=1 |
 | SET C 1 | Needs 98 bytes | Needs one victim | Decide before inserting |
 
-Read `weight`, `commit`, then `chooseVictim`. The estimator visits the active type. The admission check subtracts the old sizes of destinations before checking the proposed values. An impossible request fails before eviction. Otherwise LRU drops B, FIFO drops A, LFU drops B, and noeviction rejects C. LFU walks oldest first and keeps the first equal minimum. A protected destination is skipped, even at the tail.
+Read `estimatedEntryBytes`, `commit`, then `chooseVictim`. The estimator examines the active type and counts each stored payload. The admission check subtracts the old sizes of destinations before checking the proposed values. An impossible request fails before eviction. Otherwise LRU drops B, FIFO drops A, LFU drops B, and noeviction rejects C. LFU walks oldest first and keeps the first equal minimum. A protected destination is skipped, even at the tail.
 
 **Clock exercise.** At second 0 run EXPIRE A 5. At second 2 renew for 10 seconds. The min-heap now holds (5,A) and (12,A). At second 5, `expire` pops the first pair and sees the entry says 12, so A survives. At second 12 the times agree and A is removed. `updateDeadline` handles TTL, EXPIRE and PERSIST. TTL reports -2 for missing and -1 for persistent. SET clears the timer while INCR preserves it. `sweep` also checks during idle listener iterations. Rebuilding an oversized heap bounds stale records.
 
@@ -161,7 +161,7 @@ Read these files under [frontend/src](../frontend/src) in order.
 
 | Files | What to reproduce |
 |---|---|
-| tests/unit/engine.cpp | checkScanPages covers 32+32+1 keys. checkRangeBoundaries compares list and score order. checkMultiKeyCommands distinguishes missing, empty and repeated keys. main exercises types and policies. |
+| tests/unit/engine.cpp | checkEstimatedBytes verifies the resident estimate for every type. checkScanPages covers 32+32+1 keys. checkRangeBoundaries compares list and score order. checkMultiKeyCommands distinguishes missing, empty and repeated keys. main exercises types and policies. |
 | tests/unit/deadlines.cpp | main renews and clears timers, discards a queue, runs a mixed-success batch and rejects an oversized MSET. |
 | tests/integration/recovery.cpp | main forks a child, checkpoints all types, simulates abrupt exit and appends a torn tail. Eight threads then increment a shared counter 1,000 times each. |
 | tests/integration/session.cpp | main fragments RESP over socket pairs. descriptors checks leaks and http sends raw command, batch and forbidden requests. |
