@@ -3,24 +3,24 @@ import { useState, useEffect } from 'react';
 import { Store } from './store';
 import Panel from './Panel';
 export default function Visualizer() {
-  const [s] = useState(() => {
-      let s = new Store();
-      s.limit = 310;
-      ['A', 'B', 'C'].forEach((k) => s.execute(['SET', k, '1']));
-      return s;
+  const [arena] = useState(() => {
+      let arena = new Store();
+      arena.limit = 310;
+      ['A', 'B', 'C'].forEach((k) => arena.execute(['SET', k, '1']));
+      return arena;
     }),
-    [before, B] = useState(''),
+    [before, setBefore] = useState(''),
     [, tick] = useState(0);
   useEffect(() => {
     let id = setInterval(() => {
-      s.sweep();
+      arena.sweep();
       tick((i) => i + 1);
     }, 250);
     return () => clearInterval(id);
   }, []);
   function act(a: string[]) {
-    B([...s.rows.keys()].join(' → '));
-    s.execute(a);
+    setBefore([...arena.rows.keys()].join(' → '));
+    arena.execute(a);
     tick((i) => i + 1);
   }
   return (
@@ -32,9 +32,9 @@ export default function Visualizer() {
       <div className="toolbar">
         <select
           aria-label="Eviction policy"
-          defaultValue={s.policy}
+          defaultValue={arena.policy}
           onChange={(e) => {
-            s.policy = e.target.value;
+            arena.policy = e.target.value;
             tick((i) => i + 1);
           }}
         >
@@ -44,14 +44,18 @@ export default function Visualizer() {
         </select>
         <button
           onClick={() =>
-            act(['SET', String.fromCharCode(65 + (s.tick % 26)) + s.tick, '1'])
+            act([
+              'SET',
+              String.fromCharCode(65 + (arena.tick % 26)) + arena.tick,
+              '1',
+            ])
           }
         >
           Insert key
         </button>
       </div>
       <div className="arena">
-        {[...s.rows].map(([k, e]) => (
+        {[...arena.rows].map(([k, e]) => (
           <article key={k}>
             <h2>{k}</h2>
             <p>
@@ -67,7 +71,7 @@ export default function Visualizer() {
         ))}
       </div>
       <p>Before · {before || 'No operation yet'}</p>
-      <p>Victim · {s.lastEvicted.join(', ') || 'None'}</p>
+      <p>Victim · {arena.lastEvicted.join(', ') || 'None'}</p>
       <p>
         {
           (
@@ -76,7 +80,7 @@ export default function Visualizer() {
               lfu: 'The engine scans frequency counters and breaks ties using recency.',
               fifo: 'The insertion list preserves arrival order even after a read.',
             } as any
-          )[s.policy]
+          )[arena.policy]
         }
       </p>
     </Panel>

@@ -1,11 +1,11 @@
 #pragma once
+#include <cctype>
 #include <charconv>
 #include <chrono>
 #include <deque>
 #include <list>
 #include <map>
 #include <mutex>
-#include <optional>
 #include <queue>
 #include <set>
 #include <shared_mutex>
@@ -17,6 +17,15 @@
 
 namespace cachex {
 using Args = std::vector<std::string>;
+// Normalize only the verb. Keys and payloads are case sensitive.
+inline std::string commandName(std::string name) {
+  for (char &letter : name)
+    letter = std::toupper(static_cast<unsigned char>(letter));
+  return name;
+}
+
+// A missing key (nil) and a stored empty string (bulk) have different wire
+// replies.
 struct Reply {
   enum Kind { nil, bulk, status, error, integer, array } kind = nil;
   std::string value;
@@ -29,6 +38,7 @@ struct Reply {
   std::string resp() const;
 };
 inline long long number(const std::string &s) {
+  // Reject trailing junk such as "12ms" even if the prefix parses.
   long long n;
   auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), n);
   if (ec != std::errc{} || end != s.data() + s.size())
@@ -42,6 +52,7 @@ struct Ranked {
   std::map<std::string, long long> scores;
   std::set<std::pair<long long, std::string>> order;
 };
+// The snapshot format stores this index. Keep the alternatives in this order.
 using Value = std::variant<std::string, List, Hash, Set, Ranked>;
 class Engine {
   using Clock = std::chrono::system_clock;
@@ -52,10 +63,12 @@ class Engine {
     size_t bytes, frequency;
     Clock::time_point deadline{};
   };
+  // Each entry points directly to its two list nodes. The front is newest.
   std::shared_mutex mutex;
   std::deque<std::string> log;
   std::unordered_map<std::string, Entry> values;
   std::list<std::string> recent, arrival;
+  // greater makes the earliest (time, key) pair the top of the heap.
   std::priority_queue<Deadline, std::vector<Deadline>, std::greater<>>
       deadlines;
   size_t hits = 0, misses = 0, operations = 0;
@@ -72,6 +85,23 @@ class Engine {
   void remove(const std::string &key);
   void expire();
   void touch(Entry &entry);
+  // Private command helpers run under the engine lock or during startup.
+  using Writes = std::map<std::string, Value>;
+  void recordActivity(const Args &args);
+  Reply listKeys(bool scan, const std::string &argument) const;
+  Reply multiKey(const std::string &command, const Args &args);
+  // A null entry means the key is absent. Never retain it across a commit.
+  Reply updateDeadline(const std::string &command, const Args &args,
+                       Entry *entry);
+  Reply collectionCommand(const std::string &command, const Args &args,
+                          Entry *entry);
+  Reply valueCommand(const std::string &command, const Args &args,
+                     Entry *entry);
+  Reply range(const Args &args, bool ranked);
+  Reply commit(Writes &writes, bool clearDeadline, Reply result);
+  std::string chooseVictim(const Writes &writes) const;
+  uint64_t loadSnapshot();
+  void replayJournal(const std::string &path, uint64_t offset);
   Reply run(const Args &args);
 
 public:

@@ -1,5 +1,7 @@
 # Seven-day independent learning plan
 
+Start with the [beginner guide](BEGINNER_GUIDE.md) for a runnable example, function map and dry runs.
+
 | Day | Read and trace | Deliverable to build yourself |
 |---|---|---|
 | 1 | Compile the CLI, trace SET/GET through a variant and typed Reply. | Implement DEL and distinguish missing, empty and wrong-type values. |

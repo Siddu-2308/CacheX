@@ -8,7 +8,7 @@
       std::exit(1);                                                            \
     }                                                                          \
   } while (false)
-static void check_scan_pages() {
+static void checkScanPages() {
   cachex::Engine db;
   CHECK(db.execute({"SCAN", "0"}).items.at(1).items.empty());
   for (int i = 164; i >= 100; --i)
@@ -17,7 +17,8 @@ static void check_scan_pages() {
   // Two full pages and a one-key tail must preserve lexical order.
   for (int offset : {0, 32, 64}) {
     auto reply = db.execute({"SCAN", std::to_string(offset)});
-    CHECK(reply.items.at(0).value == std::to_string(offset == 64 ? 0 : offset + 32));
+    CHECK(reply.items.at(0).value ==
+          std::to_string(offset == 64 ? 0 : offset + 32));
     const auto &page = reply.items.at(1).items;
     CHECK(page.size() == (offset == 64 ? 1u : 32u));
     for (size_t i = 0; i < page.size(); ++i)
@@ -30,8 +31,42 @@ static void check_scan_pages() {
   CHECK(matches.items.back().value == "key164");
 }
 
+static void checkRangeBoundaries() {
+  cachex::Engine db;
+  db.execute({"RPUSH", "list", "a", "b", "c"});
+  db.execute({"ZADD", "rank", "1", "b"});
+  db.execute({"ZADD", "rank", "1", "a"});
+  db.execute({"ZADD", "rank", "0", "c"});
+  CHECK(db.execute({"ZADD", "rank", "2", "c"}).value == "0");
+  for (auto command : {"LRANGE", "ZRANGE"}) {
+    std::string key = std::string(command) == "LRANGE" ? "list" : "rank";
+    auto tail = db.execute({command, key, "-2", "99"}).items;
+    CHECK(tail.size() == 2 && tail.front().value == "b" &&
+          tail.back().value == "c");
+    CHECK(db.execute({command, key, "-99", "0"}).items.at(0).value == "a");
+    CHECK(db.execute({command, key, "0", "-4"}).items.empty());
+    CHECK(db.execute({command, key, "2", "1"}).items.empty());
+  }
+  CHECK(db.execute({"LRANGE", "rank", "0", "-1"}).kind == cachex::Reply::error);
+}
+
+static void checkMultiKeyCommands() {
+  cachex::Engine db;
+  db.execute({"mset", "A", "first", "A", "last", "a", ""});
+  db.execute({"SADD", "set", "member"});
+  auto items = db.execute({"MGET", "absent", "A", "set", "a"}).items;
+  CHECK(items.size() == 4);
+  CHECK(items[0].kind == cachex::Reply::nil && items[1].value == "last");
+  CHECK(items[2].kind == cachex::Reply::nil &&
+        items[3].kind == cachex::Reply::bulk);
+  CHECK(db.execute({"EXISTS", "A", "A"}).value == "2");
+  CHECK(db.execute({"DEL", "A", "A"}).value == "1");
+}
+
 int main() {
-  check_scan_pages();
+  checkRangeBoundaries();
+  checkMultiKeyCommands();
+  checkScanPages();
   cachex::Engine e;
   CHECK(e.execute({"SET", "name", "CacheX"}).value == "OK");
   CHECK(e.execute({"GET", "name"}).value == "CacheX");

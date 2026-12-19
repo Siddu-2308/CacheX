@@ -42,6 +42,20 @@ for (const policy of ['lru', 'lfu', 'fifo', 'noeviction']) {
     assert.deepEqual(s.lastEvicted, [policy === 'fifo' ? 'A' : 'B']);
   }
 }
+// A literal dot must not match an arbitrary character in a glob.
+const pages = new Store();
+for (let index = 0; index < 33; index++)
+  pages.execute(['SET', 'key.' + (100 + index), 'v']);
+pages.execute(['SET', 'keyX100', 'v']);
+assert.deepEqual(pages.execute(['KEYS', 'key.10?']).length, 10);
+assert.equal(pages.execute(['SCAN', '0'])[0], '32');
+assert.deepEqual(pages.execute(['SCAN', '32']), ['0', ['key.132', 'keyX100']]);
+assert.throws(() => pages.execute(['SCAN', '-1']));
+pages.execute(['MULTI']);
+pages.execute(['SET', 'key.100', 'changed']);
+pages.execute(['DISCARD']);
+assert.equal(pages.execute(['GET', 'key.100']), 'v');
+
 const clock = Date.now;
 try {
   let time = clock();

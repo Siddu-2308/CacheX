@@ -5,9 +5,9 @@ import { words, commands } from './store';
 import { display, latency } from './format';
 import Panel from './Panel';
 export default function Terminal() {
-  const [line, L] = useState(''),
-    [history, H] = useState<any[]>([]),
-    [index, I] = useState(0);
+  const [line, setLine] = useState(''),
+    [history, setHistory] = useState<[string, string, number][]>([]),
+    [index, setIndex] = useState(0);
   return (
     <Panel title="Interactive shell" side={<small>RESP command syntax</small>}>
       <div className="shell">
@@ -31,19 +31,21 @@ export default function Terminal() {
           const start = performance.now();
           let result;
           try {
-            let a = words(line);
+            const args = words(line);
             if (
-              ['DEL', 'SET', 'MSET', 'EXPIRE'].includes(a[0].toUpperCase()) &&
+              ['DEL', 'SET', 'MSET', 'EXPIRE'].includes(
+                args[0].toUpperCase(),
+              ) &&
               !confirm('Execute ' + line + '?')
             )
               return;
-            result = display(await terminalCommand(a));
+            result = display(await terminalCommand(args));
           } catch (e) {
             result = String(e);
           }
-          H([...history, [line, result, performance.now() - start]]);
-          I(history.length + 1);
-          L('');
+          setHistory([...history, [line, result, performance.now() - start]]);
+          setIndex(history.length + 1);
+          setLine('');
         }}
       >
         <b>›</b>
@@ -52,7 +54,7 @@ export default function Terminal() {
           list="commands"
           placeholder="Enter a command…"
           value={line}
-          onChange={(e) => L(e.target.value)}
+          onChange={(e) => setLine(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
               e.preventDefault();
@@ -60,14 +62,14 @@ export default function Terminal() {
                 history.length,
                 Math.max(0, index + (e.key === 'ArrowUp' ? -1 : 1)),
               );
-              I(n);
-              L(history[n]?.[0] || '');
+              setIndex(n);
+              setLine(history[n]?.[0] || '');
             }
             if (e.key === 'Tab') {
               let m = commands.find((c) => c.startsWith(line.toUpperCase()));
               if (m) {
                 e.preventDefault();
-                L(m + ' ');
+                setLine(m + ' ');
               }
             }
           }}

@@ -11,12 +11,13 @@ export default function Explorer({
   compact?: boolean;
   version?: number;
 }) {
-  const [rows, R] = useState<any[]>([]),
-    [q, Q] = useState(''),
-    [filter, F] = useState('all'),
-    [page, P] = useState(0),
-    [edit, E] = useState<any>(null),
-    [error, B] = useState('');
+  const [rows, setRows] = useState<any[]>([]),
+    [query, setQuery] = useState(''),
+    [filter, setFilter] = useState('all'),
+    [page, setPage] = useState(0),
+    [edit, setEdit] = useState<any>(null),
+    [error, setError] = useState('');
+  // A cursor of zero ends the scan. A key can expire before TYPE arrives.
   async function load() {
     if (demo && store.queue) return;
     let cursor = '0',
@@ -27,34 +28,64 @@ export default function Explorer({
       keys.push(...result[1]);
     } while (cursor !== '0');
     let list = await Promise.all(
-      keys.map(async (k) => [
-        k,
-        await command(['TYPE', k]),
-        await command(['TTL', k]),
+      keys.map(async (key) => [
+        key,
+        await command(['TYPE', key]),
+        await command(['TTL', key]),
       ]),
     );
-    R(list.filter((x) => x[1] !== 'none'));
+    setRows(list.filter((x) => x[1] !== 'none'));
   }
   useEffect(() => {
-    load().catch((err) => B(String(err)));
+    load().catch((err) => setError(String(err)));
   }, [version]);
-  async function inspect(k: string, t: string) {
-    let a = (
+  async function inspect(key: string, type: string) {
+    const readCommand = (
       {
-        string: ['GET', k],
-        list: ['LRANGE', k, '0', '-1'],
-        hash: ['HGETALL', k],
-        set: ['SMEMBERS', k],
-        zset: ['ZRANGE', k, '0', '-1'],
+        string: ['GET', key],
+        list: ['LRANGE', key, '0', '-1'],
+        hash: ['HGETALL', key],
+        set: ['SMEMBERS', key],
+        zset: ['ZRANGE', key, '0', '-1'],
       } as any
-    )[t];
-    E({ k, t, v: display(await command(a)), original: k });
+    )[type];
+    setEdit({
+      key,
+      type,
+      value: display(await command(readCommand)),
+      original: key,
+    });
   }
-  const [mutation, M] = useState('');
+  const [mutation, setMutation] = useState('');
   const list = rows.filter(
-      ([k, t]) => k.includes(q) && (filter === 'all' || filter === t),
+      ([key, type]) =>
+        key.includes(query) && (filter === 'all' || filter === type),
     ),
     size = compact ? 5 : 8;
+  async function saveChanges(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      if (!confirm('Save changes to ' + edit.key + '?')) return;
+      if (edit.type === 'string') await command(['SET', edit.key, edit.value]);
+      else {
+        let args = words(mutation),
+          op = (
+            {
+              list: 'RPUSH',
+              hash: 'HSET',
+              zset: 'ZADD',
+              set: 'SADD',
+            } as any
+          )[edit.type];
+        await command([op, edit.key, ...args]);
+        setMutation('');
+      }
+      setEdit(null);
+      await load();
+    } catch (err) {
+      setError(String(err));
+    }
+  }
   return (
     <Panel
       title={compact ? 'Keyspace preview' : 'Stored keys'}
@@ -62,7 +93,9 @@ export default function Explorer({
         compact ? (
           <a href="#key-explorer">Open explorer ↗</a>
         ) : (
-          <button onClick={() => E({ k: '', t: 'string', v: '' })}>
+          <button
+            onClick={() => setEdit({ key: '', type: 'string', value: '' })}
+          >
             ＋ Create key
           </button>
         )
@@ -73,25 +106,25 @@ export default function Explorer({
           <input
             aria-label="Search keys"
             placeholder="Search by key name…"
-            value={q}
+            value={query}
             onChange={(e) => {
-              Q(e.target.value);
-              P(0);
+              setQuery(e.target.value);
+              setPage(0);
             }}
           />
           <select
             aria-label="Type filter"
             value={filter}
             onChange={(e) => {
-              F(e.target.value);
-              P(0);
+              setFilter(e.target.value);
+              setPage(0);
             }}
           >
             {['all', 'string', 'hash', 'list', 'set', 'zset'].map((x) => (
               <option key={x}>{x}</option>
             ))}
           </select>
-          <button onClick={() => load().catch((e) => B(String(e)))}>
+          <button onClick={() => load().catch((e) => setError(String(e)))}>
             Refresh
           </button>
         </div>
@@ -105,34 +138,38 @@ export default function Explorer({
           </tr>
         </thead>
         <tbody>
-          {list.slice(page * size, (page + 1) * size).map(([k, t, ttl]) => (
-            <tr key={k}>
-              <td>
-                <button
-                  className="key"
-                  onClick={() => inspect(k, t).catch((e) => B(String(e)))}
-                >
-                  {k}
-                </button>
-              </td>
-              <td>
-                <span className={'type ' + t}>{t}</span>
-              </td>
-              <td>{ttl === -1 ? 'Persistent' : ttl + ' s'}</td>
-            </tr>
-          ))}
+          {list
+            .slice(page * size, (page + 1) * size)
+            .map(([key, type, ttl]) => (
+              <tr key={key}>
+                <td>
+                  <button
+                    className="key"
+                    onClick={() =>
+                      inspect(key, type).catch((e) => setError(String(e)))
+                    }
+                  >
+                    {key}
+                  </button>
+                </td>
+                <td>
+                  <span className={'type ' + type}>{type}</span>
+                </td>
+                <td>{ttl === -1 ? 'Persistent' : ttl + ' s'}</td>
+              </tr>
+            ))}
         </tbody>
       </table>
       {!list.length && <p>No matching keys.</p>}
       {!compact && (
         <footer>
-          <button disabled={!page} onClick={() => P(page - 1)}>
+          <button disabled={!page} onClick={() => setPage(page - 1)}>
             Previous
           </button>{' '}
           {page + 1} / {Math.max(1, Math.ceil(list.length / size))}{' '}
           <button
             disabled={(page + 1) * size >= list.length}
-            onClick={() => P(page + 1)}
+            onClick={() => setPage(page + 1)}
           >
             Next
           </button>
@@ -140,50 +177,23 @@ export default function Explorer({
       )}
       {edit && (
         <div className="overlay">
-          <form
-            role="dialog"
-            aria-label="Key details"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              try {
-                if (!confirm('Save changes to ' + edit.k + '?')) return;
-                if (edit.t === 'string') await command(['SET', edit.k, edit.v]);
-                else {
-                  let args = words(mutation),
-                    op = (
-                      {
-                        list: 'RPUSH',
-                        hash: 'HSET',
-                        zset: 'ZADD',
-                        set: 'SADD',
-                      } as any
-                    )[edit.t];
-                  await command([op, edit.k, ...args]);
-                  M('');
-                }
-                E(null);
-                await load();
-              } catch (err) {
-                B(String(err));
-              }
-            }}
-          >
+          <form role="dialog" aria-label="Key details" onSubmit={saveChanges}>
             <h2>{edit.original ? 'Inspect key' : 'Create key'}</h2>
             <label>
               Name
               <input
                 required
                 readOnly={!!edit.original}
-                value={edit.k}
-                onChange={(e) => E({ ...edit, k: e.target.value })}
+                value={edit.key}
+                onChange={(e) => setEdit({ ...edit, key: e.target.value })}
               />
             </label>
             {!edit.original && (
               <label>
                 Type
                 <select
-                  value={edit.t}
-                  onChange={(e) => E({ ...edit, t: e.target.value })}
+                  value={edit.type}
+                  onChange={(e) => setEdit({ ...edit, type: e.target.value })}
                 >
                   {['string', 'list', 'hash', 'set', 'zset'].map((x) => (
                     <option key={x}>{x}</option>
@@ -192,14 +202,14 @@ export default function Explorer({
               </label>
             )}
             <label>
-              {edit.t} value
+              {edit.type} value
               <textarea
-                readOnly={edit.t !== 'string'}
-                value={edit.v}
-                onChange={(e) => E({ ...edit, v: e.target.value })}
+                readOnly={edit.type !== 'string'}
+                value={edit.value}
+                onChange={(e) => setEdit({ ...edit, value: e.target.value })}
               />
             </label>
-            {edit.t !== 'string' && (
+            {edit.type !== 'string' && (
               <label>
                 {
                   (
@@ -209,30 +219,30 @@ export default function Explorer({
                       zset: 'Set score and member',
                       set: 'Add members',
                     } as any
-                  )[edit.t]
+                  )[edit.type]
                 }
                 <input
                   required
                   value={mutation}
-                  onChange={(e) => M(e.target.value)}
+                  onChange={(e) => setMutation(e.target.value)}
                 />
               </label>
             )}
             <div className="toolbar">
-              <button type="button" onClick={() => E(null)}>
+              <button type="button" onClick={() => setEdit(null)}>
                 Close
               </button>
               {edit.original && (
                 <button
                   type="button"
                   onClick={async () => {
-                    if (confirm('Delete ' + edit.k + '?'))
+                    if (confirm('Delete ' + edit.key + '?'))
                       try {
-                        await command(['DEL', edit.k]);
-                        E(null);
+                        await command(['DEL', edit.key]);
+                        setEdit(null);
                         await load();
                       } catch (e) {
-                        B(String(e));
+                        setError(String(e));
                       }
                   }}
                 >
