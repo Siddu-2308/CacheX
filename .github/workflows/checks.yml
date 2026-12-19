@@ -24,8 +24,26 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - working-directory: frontend
+        run: npm ci && npx playwright install --with-deps chromium
       - run: |
           docker compose up --build -d
           curl --retry 10 --retry-connrefused -fsS http://127.0.0.1:6380/api/status
           curl -fsS http://127.0.0.1:6380/ | grep 'Database console'
-          docker compose down -v
+      - working-directory: frontend
+        env:
+          CACHEX_TEST_URL: http://127.0.0.1:6380/
+        run: npm test -- tests/native.spec.js
+      - name: Verify persistence across container recreation
+        run: |
+          api=http://127.0.0.1:6380/api/command
+          command() { curl -fsS -H 'X-CacheX: console' --json "$1" "$api"; }
+          command '["SET","test:restart","persisted"]' | jq -e '. == "OK"'
+          docker compose up -d --force-recreate
+          curl --retry 10 --retry-connrefused -fsS http://127.0.0.1:6380/api/status
+          command '["GET","test:restart"]' | jq -e '. == "persisted"'
+      - if: always()
+        run: docker compose down -v

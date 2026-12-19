@@ -144,6 +144,8 @@ npx playwright install --with-deps chromium
 npm test
 ```
 
+To exercise a running Compose instance, run `CACHEX_TEST_URL=http://127.0.0.1:6380/ npm test -- tests/native.spec.js` from `frontend/`. This browser test creates, reads and deletes a uniquely named key through the dashboard and verifies its value through the native HTTP API.
+
 The smoke test starts an isolated server on an OS-assigned loopback port. For sanitizers configure separate build directories using `-DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"` or `-DCMAKE_CXX_FLAGS="-fsanitize=thread -fno-omit-frame-pointer"`, then build and run CTest. The browser suite captures real desktop and mobile images when Chromium is available.
 
 ## Engineering limits
